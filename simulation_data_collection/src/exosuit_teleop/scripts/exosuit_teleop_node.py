@@ -34,15 +34,26 @@ def log_event(component, level, state, event, detail=""):
 
 
 class Node:
-    def __init__(self, path, duration, mapping, sensors, joycon):
+    def __init__(self, path, duration, mapping, sensors, joycon, startup_mode="legacy"):
         self.sensors, self.joycon = sensors, joycon
         self.encoders = EncoderAngles(mapping)
         self.last_button = 0
         self.arm_pub = rospy.Publisher(ARM, JointState, queue_size=1)
-        self.control = Teleoperation(path, duration, self.read_position, self.send_arm)
+        rebase = self.rebase_ready if startup_mode == "ready" else None
+        self.control = Teleoperation(path, duration, self.read_position, self.send_arm,
+                                     rebase_ready=rebase)
 
     def read_position(self):
         return self.encoders.update(self.sensors.read())
+
+    def rebase_ready(self, ready):
+        try:
+            self.encoders.rebase(self.sensors.read(), ready)
+        except (KeyError, OSError, ValueError) as error:
+            rospy.logwarn("Could not establish the READY encoder reference: %s. Press A to retry.",
+                          error)
+            return False
+        return True
 
     def send_arm(self, command):
         message = JointState()
@@ -81,6 +92,9 @@ def main():
                 or any(type(row[1]) is not int or type(row[2]) is not int or abs(row[2]) != 1
                        for row in mapping)):
             raise ValueError("Invalid 14-joint wire order or encoder mapping")
+        startup_mode = rospy.get_param("~startup_mode", "legacy")
+        if startup_mode not in ("legacy", "ready"):
+            raise ValueError("startup_mode must be legacy or ready")
         duration = positive(rospy.get_param("~transition_duration_s"), "transition_duration_s")
         sequence = rospy.get_param("~zero_to_ready")
         if sequence != ["ZERO", "ELBOWS_OUT", "ARMS_UP", "READY"]:
@@ -95,7 +109,7 @@ def main():
             sensors = FeetechReaders(rospy.get_param("~left_serial"), rospy.get_param("~right_serial"))
             resources.callback(sensors.close)
             event = "CONTROLLER_STOPPED"
-            Node(path, duration, mapping, sensors, joycon).run()
+            Node(path, duration, mapping, sensors, joycon, startup_mode).run()
     except rospy.ROSInterruptException:
         return 0
     except Exception as error:

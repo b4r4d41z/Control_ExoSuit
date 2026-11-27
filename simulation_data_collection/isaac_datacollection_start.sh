@@ -92,7 +92,8 @@ for arg in "$@"; do
         --help)
             cat <<'USAGE'
 Usage: ./isaac_datacollection_start.sh [--detach] [name:=value ...]
-Launch arguments: trajectories_file, transition_duration_s, left_serial, right_serial.
+Launch arguments: startup_mode (legacy or ready), trajectories_file, transition_duration_s,
+                  left_serial, right_serial.
 Defaults: ROS Master http://192.168.3.5:11311,
           simulation_data_collection/devel/setup.bash, 30 s startup timeout.
 ROS_MASTER_URI, ROS_HOSTNAME and ROS_IP are honored when set.
@@ -101,7 +102,7 @@ Overrides: ISAAC_ROS_MASTER_URI, ISAAC_ROS_IP, ISAAC_CATKIN_SETUP,
 USAGE
             exit 0
             ;;
-        trajectories_file:=*|transition_duration_s:=*|left_serial:=*|right_serial:=*)
+        startup_mode:=*|trajectories_file:=*|transition_duration_s:=*|left_serial:=*|right_serial:=*)
             launch_args+=("$arg") ;;
         *) error "Unknown argument '$arg'. Use --help." ;;
     esac

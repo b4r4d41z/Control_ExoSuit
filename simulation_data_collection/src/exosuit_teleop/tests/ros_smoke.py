@@ -75,7 +75,7 @@ class Sensors:
         pass
 
 
-def smoke():
+def smoke(ready_start=False):
     rospy.init_node("exo_test_peer")
     rospy.set_param("/exo_test/buttons", [])
     rospy.set_param("/exo_test/encoder_2", 100)
@@ -90,6 +90,7 @@ def smoke():
     settings = {
         "joints": mapping, **poses, "transition_duration_s": 0.8,
         "left_serial": "/dev/mock-left", "right_serial": "/dev/mock-right",
+        "startup_mode": "ready" if ready_start else "legacy",
     }
     for key, value in settings.items():
         rospy.set_param(f"/exosuit_teleop/{key}", value)
@@ -184,17 +185,27 @@ def smoke():
         spin(5, lambda: arm_sub.get_num_connections() == 1)
         spin(0.25)
         assert not arms
+        if ready_start:
+            rospy.set_param("/exo_test/encoder_2", 4096)
+            press("A")
+            assert not arms and rospy.get_param("/exo_test/encoder_reads") == 1
+            rospy.set_param("/exo_test/encoder_2", 100)
         rospy.set_param("/exo_test/buttons", ["A"])
         spin(2, lambda: bool(arms))
-        assert tuple(arms[0].position) == path[0]
+        assert tuple(arms[0].position) == (path[-1] if ready_start else path[0])
         rospy.set_param("/exo_test/encoder_2", 104)
-        # Holding A through initialization must neither repeat it nor start a return.
-        first_live = (4 * 360 / 4096,) + (0.0,) * 13
+        # Holding A through activation must neither repeat it nor start a return.
+        origin = path[-1] if ready_start else path[0]
+        first_live = (origin[0] + 4 * 360 / 4096,) + origin[1:]
         spin(5, lambda: tuple(arms[-1].position) == first_live)
         rospy.set_param("/exo_test/buttons", [])
         spin(0.25)
         positions = [tuple(msg.position) for msg in arms]
-        assert [positions.index(pose) for pose in path] == sorted(positions.index(pose) for pose in path)
+        if ready_start:
+            assert set(positions) == {path[-1], first_live}
+        else:
+            assert [positions.index(pose) for pose in path] == sorted(
+                positions.index(pose) for pose in path)
         assert positions.index(path[-1]) < positions.index(first_live)
         assert all(list(msg.name) == names for msg in arms)
 
@@ -216,14 +227,23 @@ def smoke():
 
         rospy.set_param("/exo_test/buttons", [])
         spin(0.2)
-        resume = (12 * 360 / 4096,) + (0.0,) * 13
+        if ready_start:
+            rospy.set_param("/exo_test/encoder_2", -1)
+            press("A")
+            assert len(arms) == count and rospy.get_param("/exo_test/encoder_reads") == reads + 1
+            rospy.set_param("/exo_test/encoder_2", 112)
+        resume = path[-1] if ready_start else (12 * 360 / 4096,) + (0.0,) * 13
         press("A")
         spin(2, lambda: tuple(arms[-1].position) == resume)
         assert tuple(arms[count].position) == resume
+        if ready_start:
+            rospy.set_param("/exo_test/encoder_2", 116)
+            spin(2, lambda: tuple(arms[-1].position) == first_live)
         assert stop("--record") == 0
         spin(2, lambda: records == [False, True, False])
         assert grip_payload(grips[-1]) == held_grip
-        print("ROS TCPROS smoke passed: no simulator or feedback, timed poses, return, resume, grip and recording")
+        mode = settings["startup_mode"]
+        print(f"ROS TCPROS smoke passed ({mode}): activation, return, resume, grip and recording")
     finally:
         for role in tuple(children):
             stop(role)
@@ -246,4 +266,4 @@ if __name__ == "__main__":
     elif "--record" in sys.argv:
         run_node("isaac_record_trigger.py")
     else:
-        smoke()
+        smoke(ready_start="--ready" in sys.argv)

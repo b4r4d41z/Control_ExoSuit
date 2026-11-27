@@ -1,7 +1,11 @@
 """Validate actual Noetic message classes and the checked-in pose configuration and ROS interfaces."""
 
 from io import BytesIO
+import os
 from pathlib import Path
+import shlex
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from xml.etree import ElementTree
 
@@ -47,13 +51,51 @@ class ROSContractTest(unittest.TestCase):
         path = named_path(names, data["zero_to_ready"], data["poses"])
         self.assertEqual(data["zero_to_ready"], ["ZERO", "ELBOWS_OUT", "ARMS_UP", "READY"])
         self.assertEqual(path[0], (0,) * 14)
-        self.assertEqual(path[1][:4], (0, 0, -90, -90))
-        self.assertEqual(path[2][:4], (-30, 0, -90, -90))
-        self.assertEqual(path[3][:4], (-30, 0, 0, -90))
-        self.assertEqual(path[2][7:11], (-30, 0, 90, -90))
+        self.assertEqual(path[1], (0, 0, 90, 0, 0, 0, 0, 0, 0, -90, 0, 0, 0, 0))
+        self.assertEqual(path[2], (0, 0, 90, -90, 0, 0, 0, 0, 0, -90, -90, 0, 0, 0))
+        self.assertEqual(path[3], (0, 0, 0, -90, 0, 0, 0) * 2)
         launch = ElementTree.parse(PACKAGE / "launch/teleop.launch")
         self.assertEqual({node.get("type") for node in launch.findall("node")},
                          {"exosuit_teleop_node.py", "grip_state_publisher.py",
                           "isaac_record_trigger.py"})
 
         self.assertTrue(all(arg.get("default") is not None for arg in launch.findall("arg")))
+
+    def test_startup_mode_reaches_arm_pane_and_ros_parameter(self):
+        launcher = PACKAGE.parents[1] / "isaac_datacollection_start.sh"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            setup = root / "setup.bash"
+            setup.touch()
+            commands = root / "pane_commands"
+            tmux = root / "tmux"
+            tmux.write_text("""#!/bin/bash
+case "$1" in
+    has-session) exit 1 ;;
+    new-session) echo @0 ;;
+    send-keys)
+        if [[ "$4" == -l ]]; then
+            printf '%s\\n' "$5" >> "$PANE_COMMANDS"
+        fi
+        ;;
+esac
+""")
+            tmux.chmod(0o755)
+            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}",
+                       ISAAC_CATKIN_SETUP=str(setup), ISAAC_LOG_ROOT=directory,
+                       PANE_COMMANDS=str(commands))
+            subprocess.run(["bash", str(launcher), "--detach", "startup_mode:=ready"],
+                           check=True, capture_output=True, env=env, timeout=10)
+            panes = [shlex.split(line) for line in commands.read_text().splitlines()]
+            self.assertEqual(len(panes), 4)
+            self.assertEqual([cmd[cmd.index("--pane") + 1] for cmd in panes
+                              if "startup_mode:=ready" in cmd], ["arms"])
+
+        for launch_args, expected in (([], "legacy"), (["startup_mode:=ready"], "ready")):
+            with self.subTest(arguments=launch_args):
+                params = subprocess.check_output(
+                    ["roslaunch", "--dump-params", "exosuit_teleop", "teleop.launch", *launch_args],
+                    text=True, timeout=10,
+                )
+                params = yaml.safe_load(params)
+                self.assertEqual(params["/exosuit_teleop/startup_mode"], expected)

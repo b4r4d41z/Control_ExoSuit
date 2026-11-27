@@ -69,19 +69,23 @@ ls -l /dev/hidraw* /dev/serial/by-id/
 
 Point ROS networking at the simulation graph. Keep physical robot controllers
 off that graph because the command topics use their existing names. The
-launcher defaults to the loopback master `http://127.0.0.1:11321`, reuses a
-reachable ROS master at the configured URI, and starts a local master when
-needed. Isaac Sim can be started separately.
+launcher uses `http://192.168.3.5:11311` with `ROS_IP=192.168.3.5`. It reuses
+a reachable ROS master at that URI or starts one when needed. Isaac Sim can
+be started separately.
 
 ```bash
 cd "$repo/simulation_data_collection"
 export ISAAC_CATKIN_SETUP="$HOME/exosuit-sim-ws/devel/setup.bash"
-./isaac_datacollection_start.sh
+bash isaac_datacollection_start.sh startup_mode:=ready
 ```
 
+Use `startup_mode:=ready` for `v1_2_manipulation_orange_left`, which starts
+with both elbows bent 90 degrees and both hands above the table. Omitting the
+argument selects `legacy` and runs the ZERO-to-READY sequence on the first A
+press. If a tmux session is already running, stop its nodes and close the
+session before relaunching with a different mode.
+
 The Catkin setup path defaults to `simulation_data_collection/devel/setup.bash`.
-The launcher honors `ROS_MASTER_URI`, `ROS_HOSTNAME`, and `ROS_IP`.
-`ISAAC_ROS_MASTER_URI` and `ISAAC_ROS_IP` take precedence when set.
 The four panes show the master, arms, grippers, and recording. Stop each node
 with Ctrl+C in its pane. Keep the recording subscriber connected through
 recording shutdown so it can receive OFF.
@@ -103,40 +107,29 @@ The reference position mapping swaps the first two channels on each bus and
 inverts encoder IDs 1, 8, 9, and 13. Each bus is read using a Feetech
 `GroupSyncRead` of register 56.
 
-### Model poses
+### Arm controls
 
-`trajectories.yaml` contains model-based candidates in degrees. For the
-bundled `biped_s40.urdf`, joint 4 is elbow flexion around Y, joint 3 is shoulder
-yaw around Z, and joint 1 is shoulder pitch around Y. The mirrored shoulder
-yaw rotates the flexed forearms outward in ELBOWS_OUT. A 30-degree forward
-shoulder pitch raises their ends in ARMS_UP. Returning yaw to zero turns the
-flexed forearms forward in READY. Forward kinematics at the two URDF end
-effectors gives the following approximate coordinates in the `base_link` frame.
+Both modes use the READY endpoint from `trajectories.yaml` for the return.
+The bundled endpoint is −90 degrees on both elbow joints and zero on the
+other arm joints.
 
-| Stage | Forward X (m) | Lateral Y (m) | Up Z (m) |
-| --- | ---: | ---: | ---: |
-| ZERO | -0.018 | ±0.229 | -0.201 |
-| ELBOWS_OUT | 0.013 | ±0.620 | 0.160 |
-| ARMS_UP | 0.091 | ±0.620 | 0.197 |
-| READY | 0.377 | ±0.229 | 0.362 |
-
-Review these poses using the actual simulated table height, base transform,
-and joint model. Select a deployment-specific file with
-`trajectories_file:=...` if needed.
-
-### Controls
-
-- **A** starts the sequence from an assumed ZERO pose. Each quintic segment
-  completes on local elapsed time. The first A press establishes the
-  reference encoder origin before initialization. After publishing READY,
-  the arm process switches to the original accumulated encoder angles.
-- **A** during teleoperation immediately switches to a timed return from the
-  last published arm command. During return and while paused at READY, the
-  arm process stops sampling encoders. When the return finishes, press
-  **A** again to resume with the original encoder origin. Presses during
-  initialization or return are ignored. The joint command can jump on
-  entering teleoperation. Wraparound relies on the shortest signed encoder
-  delta, so movement beyond half a revolution between reads is ambiguous.
+- In **READY mode**, place the ExoSuit arms in the matching READY posture
+  and press **A** to start. The controller reads the encoders, sends READY
+  as the first command, then adds signed encoder displacement to READY.
+- During teleoperation, **A** starts the timed return from the last
+  published command. The node stops sampling encoders during the return
+  and while paused. Wait until it reports `PAUSED_AT_READY` before lowering
+  the ExoSuit arms or cycling STOP/PLAY in Isaac Sim.
+- In **READY mode**, return the physical arms to the matching posture and
+  press **A** to resume. A fresh encoder sample defines the new reference
+  and the first command is READY. If the sample is invalid, the controller
+  stays inactive and accepts a new A press to retry.
+- In **legacy mode**, the first **A** starts
+  `ZERO → ELBOWS_OUT → ARMS_UP → READY`. Teleoperation still uses the
+  original encoder origin after initialization and after resuming.
+- Presses during initialization or return are ignored. Encoder tracking
+  uses the shortest signed delta between samples, so motion beyond half a
+  revolution between sampled positions is ambiguous.
 - **Y** enables or disables grip changes. **ZL/ZR** toggle the respective grip
   through the reference JoyconRobotics `get_control()` state. Disabled mode
   republishes the last grip command if one exists.
@@ -151,6 +144,7 @@ encoder input and checks initialization before attaching an arm subscriber.
 
 ```bash
 python3 -B "$repo/simulation_data_collection/src/exosuit_teleop/tests/ros_smoke.py"
+python3 -B "$repo/simulation_data_collection/src/exosuit_teleop/tests/ros_smoke.py" --ready
 ```
 
 The arm process sends commands open loop. Waypoint completion describes the

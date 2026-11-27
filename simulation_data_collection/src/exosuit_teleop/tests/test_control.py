@@ -24,6 +24,16 @@ class EncodersTest(unittest.TestCase):
         self.assertEqual(encoder.update({1: 1, 2: 7}), (3 * 360 / 4096, -2 * 360 / 4096))
         self.assertEqual(encoder.update({1: 4095, 2: 5}), (360 / 4096, 0))
 
+    def test_invalid_rebase_keeps_previous_encoder_state(self):
+        encoder = EncoderAngles([("r1", 2, 1), ("r2", 1, -1)])
+        encoder.rebase({1: 100, 2: 200}, (0, -90))
+        for sample, error in (({1: 100, 2: 4096}, ValueError),
+                              ({1: 100, 2: True}, ValueError), ({1: 100}, KeyError)):
+            with self.subTest(sample=sample), self.assertRaises(error):
+                encoder.rebase(sample, (1, 2))
+        self.assertEqual(encoder.update({1: 101, 2: 202}),
+                         (2 * 360 / 4096, -90 - 360 / 4096))
+
     def test_group_reads_verify_both_buses_and_close_ports(self):
         missing = [None]
         ports, groups = [], []
@@ -208,3 +218,62 @@ class ControllerTest(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "publication failed"):
             self.step(8)
         self.assertEqual(self.control.last_command, PATH[-1])
+
+
+class ReadyControllerTest(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.sample = {1: 1, 2: 4095}
+        self.commands = []
+        self.encoders = EncoderAngles([("a", 2, 1), ("b", 1, -1)])
+        self.control = Teleoperation(PATH, 2, self.read_position, self.commands.append,
+                                     clock=lambda: self.now, rebase_ready=self.rebase)
+
+    def read_position(self):
+        return self.encoders.update(self.sample)
+
+    def rebase(self, ready):
+        self.encoders.rebase(self.sample, ready)
+        return True
+
+    def step(self, now, pressed=False):
+        self.now = now
+        self.control.step(pressed)
+
+    def test_ready_is_the_only_activation_command_and_live_motion_wraps(self):
+        self.step(0)
+        self.assertEqual(self.control.state, State.IDLE)
+        self.assertEqual(self.commands, [])
+        self.step(1, pressed=True)
+        self.assertEqual(self.control.state, State.TELEOP)
+        self.assertEqual(self.commands, [PATH[-1]])
+
+        self.sample = {1: 4095, 2: 1}
+        self.step(2)
+        self.assertEqual(self.commands[-1], (10 + 2 * 360 / 4096,) * 2)
+
+    def test_returns_and_rebases_on_each_explicit_resume(self):
+        self.step(1, pressed=True)
+        for index in range(3):
+            with self.subTest(cycle=index):
+                start = 2 + 6 * index
+                self.sample[2] = (self.sample[2] + 5) % 4096
+                self.step(start)
+                last = self.commands[-1]
+                self.assertEqual(last, (10 + 5 * 360 / 4096, 10))
+                self.step(start + 1, pressed=True)
+                self.assertEqual(self.control.state, State.RETURNING)
+                self.assertEqual(self.commands[-1], last)
+                self.sample = {1: 250 + index, 2: 500 + index}
+                self.step(start + 2, pressed=True)
+                self.assertEqual(self.commands[-1], Segment(last, PATH[-1], 2).at(1))
+                self.step(start + 3)
+                self.assertEqual(self.control.state, State.PAUSED_AT_READY)
+                self.assertEqual(self.commands[-1], PATH[-1])
+                count = len(self.commands)
+                self.sample = {1: 2000 + index, 2: 3000 + index}
+                self.step(start + 4)
+                self.assertEqual(len(self.commands), count)
+                self.step(start + 5, pressed=True)
+                self.assertEqual(self.control.state, State.TELEOP)
+                self.assertEqual(self.commands[count:], [PATH[-1]])

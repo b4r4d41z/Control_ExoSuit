@@ -19,8 +19,9 @@ ARM_PERIOD = 0.1
 
 
 class Teleoperation:
-    def __init__(self, path, duration, read_position, publish, clock=monotonic):
+    def __init__(self, path, duration, read_position, publish, clock=monotonic, rebase_ready=None):
         self.read_position = read_position
+        self.rebase_ready = rebase_ready
         self.publish = publish
         self.clock = clock
         self.ready = path[-1]
@@ -35,6 +36,11 @@ class Teleoperation:
 
     def step(self, pressed=False):
         if pressed:
+            if self.rebase_ready is not None and self.state in (State.IDLE, State.PAUSED_AT_READY):
+                if self.rebase_ready(self.ready):
+                    self._send(self.ready)
+                    self.state = State.TELEOP
+                return
             if self.state == State.IDLE:
                 # Preserve the reference's first-start encoder origin.
                 self.read_position()

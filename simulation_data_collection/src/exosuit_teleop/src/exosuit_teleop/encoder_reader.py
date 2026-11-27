@@ -20,12 +20,22 @@ def tick_delta(current, previous):
 
 
 class EncoderAngles:
-    """Accumulate signed degrees from the first sample for the entire session."""
+    """Accumulate signed degrees from the first sample or an explicit reference."""
 
     def __init__(self, mapping):
         self.mapping = tuple((encoder, sign) for _, encoder, sign in mapping)
         self.previous = None
         self.positions = (0.0,) * len(self.mapping)
+
+    def rebase(self, sample, position):
+        current = tuple(sample[encoder] for encoder, _ in self.mapping)
+        positions = tuple(position)
+        if len(positions) != len(current):
+            raise ValueError("Encoder reference needs one position per joint")
+        for tick in current:
+            tick_delta(tick, tick)
+        self.previous = current
+        self.positions = positions
 
     def update(self, sample):
         current = tuple(sample[encoder] for encoder, _ in self.mapping)
