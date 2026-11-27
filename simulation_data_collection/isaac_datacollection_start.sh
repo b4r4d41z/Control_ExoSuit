@@ -93,7 +93,7 @@ for arg in "$@"; do
             cat <<'USAGE'
 Usage: ./isaac_datacollection_start.sh [--detach] [name:=value ...]
 Launch arguments: trajectories_file, transition_duration_s, left_serial, right_serial.
-Defaults: ROS Master http://192.168.1.112:11311,
+Defaults: ROS Master http://192.168.3.5:11311,
           simulation_data_collection/devel/setup.bash, 30 s startup timeout.
 ROS_MASTER_URI, ROS_HOSTNAME and ROS_IP are honored when set.
 Overrides: ISAAC_ROS_MASTER_URI, ISAAC_ROS_IP, ISAAC_CATKIN_SETUP,
@@ -114,13 +114,13 @@ else
     setup="${ISAAC_CATKIN_SETUP:-$WORKSPACE/devel/setup.bash}"
     [[ "$setup" == /* ]] || setup="$PWD/$setup"
     [[ -r "$setup" ]] || error "Catkin setup is unreadable at $setup. Build the workspace or set ISAAC_CATKIN_SETUP."
-    master_uri="http://192.168.1.112:11311"
+    master_uri="http://192.168.3.5:11311"
     startup_timeout="${ISAAC_ROS_START_TIMEOUT:-30}"
     if [[ ! "$master_uri" =~ ^http://[^/]+:([1-9][0-9]{0,4})/?$ ]] ||
        (( BASH_REMATCH[1] > 65535 )); then
         error "Use an HTTP ROS master URI with an explicit port."
     fi
-    ros_address=("ROS_IP=192.168.1.112")
+    ros_address=("ROS_IP=192.168.3.5")
     if [[ ! "$startup_timeout" =~ ^[1-9][0-9]{0,3}$ ]]; then
         error "ISAAC_ROS_START_TIMEOUT must be a positive integer (seconds, up to 9999)."
     fi
